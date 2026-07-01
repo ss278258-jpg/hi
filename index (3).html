@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>2D Analyze → 3D Model</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.9.359/pdf.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',system-ui,sans-serif}
+body{background:#0f0f0f;color:#e0e0e0;height:100vh;overflow:hidden}
+.app{display:flex;height:100vh}
+
+/* Sidebar */
+.sidebar{width:360px;background:#1a1a1a;border-right:1px solid #333;padding:20px;overflow-y:auto}
+.sidebar h1{font-size:20px;color:#00d4ff;margin-bottom:4px}
+.sidebar .tag{font-size:11px;color:#888;margin-bottom:20px}
+
+.step{background:#222;border:1px solid #333;border-radius:10px;padding:16px;margin-bottom:14px;transition:all .3s}
+.step.active{border-color:#00d4ff;box-shadow:0 0 0 1px #00d4ff33}
+.step h3{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:#aaa;margin-bottom:10px;display:flex;align-items:center;gap:8px}
+.step h3 .num{width:22px;height:22px;border-radius:50%;background:#333;color:#fff;font-size:11px;display:flex;align-items:center;justify-content:center}
+.step.active h3 .num{background:#00d4ff;color:#000}
+
+.upload-zone{border:2px dashed #444;border-radius:8px;padding:30px;text-align:center;cursor:pointer;transition:.2s}
+.upload-zone:hover{border-color:#00d4ff;background:#00d4ff08}
+.upload-zone input{display:none}
+.upload-zone .icon{font-size:32px;margin-bottom:8px}
+.upload-zone .txt{font-size:12px;color:#888}
+
+.btn{background:#00d4ff;color:#000;border:none;padding:10px 16px;border-radius:6px;font-weight:600;cursor:pointer;width:100%;font-size:13px;transition:.2s}
+.btn:hover{background:#33ddff}
+.btn:disabled{background:#333;color:#666;cursor:not-allowed}
+.btn.secondary{background:#2a2a2a;color:#e0e0e0}
+.btn.secondary:hover{background:#3a3a3a}
+
+.analysis{display:none}
+.analysis .row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #333;font-size:12px}
+.analysis .row:last-child{border:none}
+.analysis .row .val{color:#00d4ff;font-weight:600;font-family:monospace}
+.analysis .formula{background:#0d0d0d;border-radius:6px;padding:10px;font-family:'Courier New',monospace;font-size:11px;color:#66ff66;line-height:1.7;margin-top:10px}
+.analysis .formula .math{color:#ffaa66}
+
+.controls{display:none}
+.control{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:12px}
+.control input[type=range]{width:120px;accent-color:#00d4ff}
+.control .val{color:#00d4ff;font-family:monospace;min-width:40px;text-align:right}
+
+/* Main area */
+.main{flex:1;display:flex;flex-direction:column}
+.toolbar{height:44px;background:#1a1a1a;border-bottom:1px solid #333;display:flex;align-items:center;padding:0 16px;gap:10px}
+.toolbar .mode{display:flex;gap:4px}
+.toolbar .mode button{background:#2a2a2a;border:none;color:#aaa;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:12px}
+.toolbar .mode button.active{background:#00d4ff;color:#000}
+.toolbar .info{margin-left:auto;font-size:11px;color:#666}
+.toolbar .info span{color:#00d4ff;font-weight:600}
+
+.viewer{flex:1;display:flex;position:relative}
+.panel2d{width:35%;border-right:1px solid #333;background:#141414;position:relative;overflow:hidden}
+.panel2d canvas{display:block;margin:auto;max-width:100%;max-height:100%}
+.panel2d .empty{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:#444}
+.panel2d .empty .big{font-size:48px;margin-bottom:12px}
+.panel3d{width:65%;position:relative;background:#0a0a0a}
+#three-canvas{width:100%;height:100%}
+
+.overlay{position:absolute;bottom:10px;left:10px;background:rgba(0,0,0,.85);padding:8px 12px;border-radius:6px;font-size:11px;color:#888;pointer-events:none;line-height:1.6}
+
+.status{position:absolute;top:10px;right:10px;background:rgba(0,0,0,.85);padding:6px 12px;border-radius:6px;font-size:11px;color:#00d4ff;font-weight:600;display:none}
+.status.show{display:block}
+
+.math-detail{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.9);border:1px solid #333;border-radius:8px;padding:14px;font-family:'Courier New',monospace;font-size:10px;color:#66ff66;line-height:1.8;max-width:280px;max-height:200px;overflow-y:auto;display:none;z-index:10}
+.math-detail.show{display:block}
+.math-detail .title{color:#ffaa66;font-weight:bold;margin-bottom:6px}
+</style>
+</head>
+<body>
+<div class="app">
+<div class="sidebar">
+  <h1>2D → 3D Converter</h1>
+  <div class="tag">Mathematical Analysis & Extrusion Engine</div>
+
+  <!-- Step 1: Upload -->
+  <div class="step active" id="step1">
+    <h3><span class="num">1</span> Upload 2D Drawing</h3>
+    <div class="upload-zone" id="uploadZone">
+      <input type="file" id="fileInput" accept=".pdf,.svg,.png,.jpg,.jpeg">
+      <div class="icon">📄</div>
+      <div>Drop PDF or click to browse</div>
+      <div class="txt">Supports PDF vector, SVG, images</div>
+    </div>
+  </div>
+
+  <!-- Step 2: Analysis -->
+  <div class="step" id="step2">
+    <h3><span class="num">2</span> 2D Analysis</h3>
+    <div class="analysis" id="analysisPanel">
+      <div class="row"><span>Bounding Box</span><span class="val" id="a-bbox">—</span></div>
+      <div class="row"><span>Width</span><span class="val" id="a-width">—</span></div>
+      <div class="row"><span>Height</span><span class="val" id="a-height">—</span></div>
+      <div class="row"><span>Perimeter</span><span class="val" id="a-perim">—</span></div>
+      <div class="row"><span>Area (2D)</span><span class="val" id="a-area">—</span></div>
+      <div class="row"><span>Vertices</span><span class="val" id="a-verts">—</span></div>
+      <div class="row"><span>Paths</span><span class="val" id="a-paths">—</span></div>
+      <div class="row"><span>Curves</span><span class="val" id="a-curves">—</span></div>
+      <div class="formula" id="formulaBox">
+<span class="math">A = ½|Σ(xᵢ·yᵢ₊₁ - xᵢ₊₁·yᵢ)|</span>
+<span class="math">P = Σ√((xᵢ₊₁-xᵢ)² + (yᵢ₊₁-yᵢ)²)</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Step 3: Convert -->
+  <div class="step" id="step3">
+    <h3><span class="num">3</span> Convert to 3D</h3>
+    <div class="controls" id="controlsPanel">
+      <div class="control">
+        <span>Extrusion Depth</span>
+        <input type="range" id="depth" min="0.1" max="5" step="0.1" value="1">
+        <span class="val" id="depthVal">1.0</span>
+      </div>
+      <div class="control">
+        <span>Scale (%)</span>
+        <input type="range" id="scale" min="10" max="200" step="5" value="100">
+        <span class="val" id="scaleVal">100%</span>
+      </div>
+      <button class="btn" id="convertBtn" onclick="convertTo3D()">🚀 Convert to 3D</button>
+      <button class="btn secondary" style="margin-top:8px" onclick="exportOBJ()">⬇️ Export OBJ</button>
+    </div>
+  </div>
+</div>
+
+<div class="main">
+  <div class="toolbar">
+    <div class="mode">
+      <button class="active" onclick="setMode('solid')" id="m-solid">Solid</button>
+      <button onclick="setMode('wire')" id="m-wire">Wire</button>
+      <button onclick="setMode('normal')" id="m-normal">Normals</button>
+    </div>
+    <button class="btn secondary" style="width:auto;padding:6px 14px" onclick="resetCam()">Reset</button>
+    <button class="btn secondary" style="width:auto;padding:6px 14px" onclick="toggleRotate()">Rotate</button>
+    <button class="btn secondary" style="width:auto;padding:6px 14px" onclick="toggleMath()">Math</button>
+    <div class="info">Verts: <span id="v-count">0</span> | Faces: <span id="f-count">0</span></div>
+  </div>
+  <div class="viewer">
+    <div class="panel2d" id="panel2d">
+      <div class="empty" id="empty2d">
+        <div class="big">📐</div>
+        <div>Upload a 2D drawing to begin</div>
+      </div>
+    </div>
+    <div class="panel3d" id="panel3d">
+      <div id="three-canvas"></div>
+      <div class="overlay">
+        <div>Left: Rotate | Right: Pan | Scroll: Zoom</div>
+      </div>
+      <div class="status" id="status">Processing...</div>
+      <div class="math-detail" id="mathDetail">
+        <div class="title">Mathematics in Use</div>
+<div>// Area (Shoelace)</div>
+<div>A = ½|Σ(xᵢyᵢ₊₁ - xᵢ₊₁yᵢ)|</div>
+<div></div>
+<div>// Perimeter</div>
+<div>P = Σ√(Δx² + Δy²)</div>
+<div></div>
+<div>// Centroid</div>
+<div>Cx = Σ(xᵢ+xᵢ₊₁)(xᵢyᵢ₊₁-xᵢ₊₁yᵢ) / 6A</div>
+<div></div>
+<div>// Extrusion</div>
+<div>V_top = (x, y, h)</div>
+<div>V_bot = (x, y, 0)</div>
+<div></div>
+<div>// Normal</div>
+<div>n = (b-a) × (c-a)</div>
+<div>n̂ = n / |n|</div>
+<div></div>
+<div>// Bézier Sample</div>
+<div>B(t)=ΣC(n,i)(1-t)^(n-i)t^i·Pᵢ</div>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.9.359/pdf.worker.min.js';
+
+// ===== MATH UTILS =====
+const Vec2 = (x=0,y=0)=>({x,y,add:v=>({x:x+v.x,y:y+v.y}),sub:v=>({x:x-v.x,y:y-v.y}),dist:v=>Math.hypot(x-v.x,y-v.y)});
+
+// Shoelace formula for polygon area
+function polygonArea(pts){
+  let a=0,n=pts.length;
+  for(let i=0;i<n;i++){let j=(i+1)%n;a+=pts[i].x*pts[j].y-pts[j].x*pts[i].y}
+  return Math.abs(a)/2;
+}
+// Perimeter
+function polygonPerimeter(pts){
+  let p=0,n=pts.length;
+  for(let i=0;i<n;i++)p+=pts[i].dist(pts[(i+1)%n]);
+  return p;
+}
+// Bounding box
+function boundingBox(pts){
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+  for(const p of pts){minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y)}
+  return{minX,maxX,minY,maxY,w:maxX-minX,h:maxY-minY};
+}
+// Centroid
+function centroid(pts){
+  let cx=0,cy=0,a=0,n=pts.length;
+  for(let i=0;i<n;i++){let j=(i+1)%n;let c=pts[i].x*pts[j].y-pts[j].x*pts[i].y;cx+=(pts[i].x+pts[j].x)*c;cy+=(pts[i].y+pts[j].y)*c;a+=c}
+  a*=3;return{x:cx/a,y:cy/a};
+}
+
+// Cubic Bézier sampling
+function sampleBezier(p0,p1,p2,p3,segs){
+  const pts=[];
+  for(let i=0;i<=segs;i++){
+    let t=i/segs,mt=1-t;
+    let b0=mt*mt*mt,b1=3*mt*mt*t,b2=3*mt*t*t,b3=t*t*t;
+    pts.push(Vec2(b0*p0.x+b1*p1.x+b2*p2.x+b3*p3.x, b0*p0.y+b1*p1.y+b2*p2.y+b3*p3.y));
+  }
+  return pts;
+}
+
+// Ear clipping triangulation
+function triangulate(poly){
+  if(poly.length<3)return[];
+  let idx=poly.map((_,i)=>i),tris=[],safety=0;
+  while(idx.length>3&&safety++<poly.length*10){
+    let n=idx.length,found=false;
+    for(let i=0;i<n;i++){
+      let i0=idx[(i-1+n)%n],i1=idx[i],i2=idx[(i+1)%n];
+      let v0=poly[i0],v1=poly[i1],v2=poly[i2];
+      let cross=(v1.x-v0.x)*(v2.y-v0.y)-(v1.y-v0.y)*(v2.x-v0.x);
+      if(cross<=0)continue;
+      let ear=true;
+      for(let j=0;j<n;j++){
+        if(j===i||j===(i-1+n)%n||j===(i+1)%n)continue;
+        let p=poly[idx[j]];
+        let d1=(p.x-v1.x)*(v0.y-v1.y)-(v0.x-v1.x)*(p.y-v1.y);
+        let d2=(p.x-v2.x)*(v1.y-v2.y)-(v1.x-v2.x)*(p.y-v2.y);
+        let d3=(p.x-v0.x)*(v2.y-v0.y)-(v2.x-v0.x)*(p.y-v0.y);
+        let neg=d1<0||d2<0||d3<0,pos=d1>0||d2>0||d3>0;
+        if(!neg||!pos){ear=false;break}
+      }
+      if(ear){tris.push([i0,i1,i2]);idx.splice(i,1);found=true;break}
+    }
+    if(!found){tris.push([idx[0],idx[1],idx[2]]);idx.splice(1,1)}
+  }
+  if(idx.length===3)tris.push([idx[0],idx[1],idx[2]]);
+  return tris;
+}
+
+// ===== STATE =====
+let scene,camera,renderer,controls,meshGroup;
+let currentPolygons=[]; // array of {points:[],type:'outer'|'hole'}
+let allPoints=[];
+let autoRotate=false,viewMode='solid';
+
+// ===== THREE.JS =====
+function initThree(){
+  const el=document.getElementById('three-canvas');
+  scene=new THREE.Scene();scene.background=new THREE.Color(0x0a0a0a);
+  camera=new THREE.PerspectiveCamera(45,el.clientWidth/el.clientHeight,0.1,1000);
+  camera.position.set(6,6,8);
+  renderer=new THREE.WebGLRenderer({antialias:true});
+  renderer.setSize(el.clientWidth,el.clientHeight);
+  renderer.shadowMap.enabled=true;
+  el.appendChild(renderer.domElement);
+  controls=new THREE.OrbitControls(camera,renderer.domElement);
+  controls.enableDamping=true;
+  scene.add(new THREE.AmbientLight(0x404040,0.6));
+  let dl=new THREE.DirectionalLight(0xffffff,0.8);dl.position.set(5,10,7);dl.castShadow=true;scene.add(dl);
+  scene.add(new THREE.DirectionalLight(0x00d4ff,0.3)).position.set(-5,0,-5);
+  scene.add(new THREE.GridHelper(20,20,0x333,0x1a1a1a));
+  scene.add(new THREE.AxesHelper(1.5));
+  meshGroup=new THREE.Group();scene.add(meshGroup);
+  window.addEventListener('resize',()=>{
+    camera.aspect=el.clientWidth/el.clientHeight;camera.updateProjectionMatrix();renderer.setSize(el.clientWidth,el.clientHeight);
+  });
+  animate();
+}
+function animate(){
+  requestAnimationFrame(animate);
+  if(autoRotate&&meshGroup)meshGroup.rotation.y+=0.005;
+  controls.update();renderer.render(scene,camera);
+}
+
+// ===== PDF PARSING =====
+async function parsePDF(buf){
+  showStatus('Parsing PDF vectors...');
+  const pdf=await pdfjsLib.getDocument({data:buf}).promise;
+  const page=await pdf.getPage(1);
+  // Render 2D preview
+  const vp=page.getViewport({scale:2});
+  const cvs=document.createElement('canvas');cvs.width=vp.width;cvs.height=vp.height;
+  const ctx=cvs.getContext('2d');ctx.fillStyle='#141414';ctx.fillRect(0,0,cvs.width,cvs.height);
+  await page.render({canvasContext:ctx,viewport:vp}).promise;
+  show2D(cvs);
+  // Extract paths
+  const opList=await page.getOperatorList();
+  const paths=extractPaths(opList);
+  showStatus('Analyzing geometry...');
+  setTimeout(()=>{analyze(paths);showStatus('');},50);
+}
+
+function extractPaths(opList){
+  const paths=[],OPS=pdfjsLib.OPS;
+  let curPath=[],curPt=Vec2(0,0);
+  for(let i=0;i<opList.fnArray.length;i++){
+    let fn=opList.fnArray[i],args=opList.argsArray[i];
+    if(fn===OPS.moveTo){if(curPath.length)paths.push(curPath);curPt=Vec2(args[0],args[1]);curPath=[{t:'m',p:curPt}]}
+    else if(fn===OPS.lineTo){curPath.push({t:'l',p:Vec2(args[0],args[1])});curPt=Vec2(args[0],args[1])}
+    else if(fn===OPS.curveTo){curPath.push({t:'c',c1:Vec2(args[0],args[1]),c2:Vec2(args[2],args[3]),e:Vec2(args[4],args[5])});curPt=Vec2(args[4],args[5])}
+    else if(fn===OPS.closePath){curPath.push({t:'z'});paths.push(curPath);curPath=[]}
+    else if(fn===OPS.constructPath){
+      let cmds=args[0],data=args[1],d=0;
+      for(let c of cmds){
+        if(c===1){if(curPath.length)paths.push(curPath);curPt=Vec2(data[d++],data[d++]);curPath=[{t:'m',p:curPt}]}
+        else if(c===2){curPath.push({t:'l',p:Vec2(data[d++],data[d++])});curPt=Vec2(data[d-2],data[d-1])}
+        else if(c===3){let c1=Vec2(data[d++],data[d++]),c2=Vec2(data[d++],data[d++]),e=Vec2(data[d++],data[d++]);curPath.push({t:'c',c1,c2,e});curPt=e}
+        else if(c===4){curPath.push({t:'z'});}
+      }
+      if(curPath.length){paths.push(curPath);curPath=[]}
+    }
+  }
+  if(curPath.length)paths.push(curPath);
+  // Convert to point arrays
+  return paths.map(p=>{
+    let pts=[],segs=24;
+    for(let i=0;i<p.length;i++){
+      let s=p[i];
+      if(s.t==='m')pts.push(s.p);
+      else if(s.t==='l')pts.push(s.p);
+      else if(s.t==='c'){
+        let st=pts[pts.length-1]||s.c1;
+        let sm=sampleBezier(st,s.c1,s.c2,s.e,segs);
+        for(let j=1;j<sm.length;j++)pts.push(sm[j]);
+      }
+    }
+    return pts;
+  }).filter(p=>p.length>=3);
+}
+
+// ===== IMAGE PARSING (Edge Detection) =====
+function parseImage(img){
+  const cvs=document.createElement('canvas');
+  cvs.width=img.width;cvs.height=img.height;
+  const ctx=cvs.getContext('2d');ctx.drawImage(img,0,0);
+  show2D(cvs);
+  showStatus('Detecting edges...');
+  // Simple edge detection + contour tracing
+  const idata=ctx.getImageData(0,0,cvs.width,cvs.height);
+  const data=idata.data,w=cvs.width,h=cvs.height;
+  const edges=new Uint8Array(w*h);
+  for(let y=1;y<h-1;y++){
+    for(let x=1;x<w-1;x++){
+      let i=(y*w+x)*4,gi=(data[i]+data[i+1]+data[i+2])/3;
+      let ri=(y*w+(x+1))*4,gr=(data[ri]+data[ri+1]+data[ri+2])/3;
+      let bi=((y+1)*w+x)*4,gb=(data[bi]+data[bi+1]+data[bi+2])/3;
+      if(Math.abs(gi-gr)>30||Math.abs(gi-gb)>30)edges[y*w+x]=1;
+    }
+  }
+  // Marching squares-ish: find boundary points
+  let pts=[];
+  for(let y=2;y<h-2;y+=3){
+    for(let x=2;x<w-2;x+=3){
+      if(edges[y*w+x])pts.push(Vec2((x-w/2)/Math.max(w,h)*10,(h/2-y)/Math.max(w,h)*10));
+    }
+  }
+  // Cluster into rough polygon
+  if(pts.length<10){alert('No clear edges detected. Try a PDF or SVG with clean lines.');showStatus('');return}
+  // Sort by angle around center
+  let c={x:pts.reduce((s,p)=>s+p.x,0)/pts.length,y:pts.reduce((s,p)=>s+p.y,0)/pts.length};
+  pts.sort((a,b)=>Math.atan2(a.y-c.y,a.x-c.x)-Math.atan2(b.y-c.y,b.x-c.x));
+  // Reduce
+  let reduced=[pts[0]];
+  for(let i=1;i<pts.length;i++)if(pts[i].dist(reduced[reduced.length-1])>0.3)reduced.push(pts[i]);
+  showStatus('Analyzing geometry...');
+  setTimeout(()=>{analyze([reduced]);showStatus('');},50);
+}
+
+// ===== ANALYSIS =====
+function analyze(pathArrays){
+  currentPolygons=pathArrays.map(p=>({points:p}));
+  allPoints=pathArrays.flat();
+  if(!allPoints.length)return;
+
+  // Compute metrics
+  let bbox=boundingBox(allPoints);
+  let area=0,perim=0,verts=allPoints.length,paths=pathArrays.length,curves=0;
+  for(const path of pathArrays){
+    area+=polygonArea(path);
+    perim+=polygonPerimeter(path);
+  }
+
+  // Display
+  document.getElementById('a-bbox').textContent=`(${bbox.minX.toFixed(2)}, ${bbox.minY.toFixed(2)}) → (${bbox.maxX.toFixed(2)}, ${bbox.maxY.toFixed(2)})`;
+  document.getElementById('a-width').textContent=bbox.w.toFixed(3);
+  document.getElementById('a-height').textContent=bbox.h.toFixed(3);
+  document.getElementById('a-perim').textContent=perim.toFixed(3);
+  document.getElementById('a-area').textContent=area.toFixed(3);
+  document.getElementById('a-verts').textContent=verts;
+  document.getElementById('a-paths').textContent=paths;
+  document.getElementById('a-curves').textContent='Cubic Bézier';
+
+  // Update formula box
+  let c=centroid(allPoints);
+  document.getElementById('formulaBox').innerHTML=
+`<span class="math">A = ½|Σ(xᵢ·yᵢ₊₁ - xᵢ₊₁·yᵢ)| = ${area.toFixed(4)}</span>
+<span class="math">P = Σ√(Δx² + Δy²) = ${perim.toFixed(4)}</span>
+<span class="math">Centroid = (${c.x.toFixed(3)}, ${c.y.toFixed(3)})</span>
+<span class="math">BBox = ${bbox.w.toFixed(3)} × ${bbox.h.toFixed(3)}</span>`;
+
+  // Activate steps
+  document.getElementById('step2').classList.add('active');
+  document.getElementById('analysisPanel').style.display='block';
+  document.getElementById('step3').classList.add('active');
+  document.getElementById('controlsPanel').style.display='block';
+}
+
+// ===== 3D CONVERSION =====
+function convertTo3D(){
+  if(!currentPolygons.length)return;
+  showStatus('Building 3D mesh...');
+  setTimeout(()=>{
+    build3D();
+    showStatus('');
+  },50);
+}
+
+function build3D(){
+  while(meshGroup.children.length)meshGroup.remove(meshGroup.children[0]);
+  let depth=parseFloat(document.getElementById('depth').value);
+  let scl=parseFloat(document.getElementById('scale').value)/100;
+  let totalV=0,totalF=0;
+
+  for(const poly of currentPolygons){
+    let pts=poly.points.map(p=>Vec2(p.x*scl,p.y*scl));
+    if(pts.length<3)continue;
+    let tris=triangulate(pts);
+    if(!tris.length)continue;
+
+    // Build geometry manually
+    let positions=[],normals=[],indices=[];
+    let n=pts.length;
+
+    // Bottom (z=0, normal down)
+    for(let i=0;i<n;i++){positions.push(pts[i].x,pts[i].y,0);normals.push(0,0,-1)}
+    // Top (z=depth, normal up)
+    for(let i=0;i<n;i++){positions.push(pts[i].x,pts[i].y,depth);normals.push(0,0,1)}
+
+    // Bottom faces (reversed winding)
+    for(let t of tris)indices.push(t[0],t[2],t[1]);
+    // Top faces
+    for(let t of tris)indices.push(n+t[0],n+t[1],n+t[2]);
+
+    // Side walls
+    let sideBase=positions.length/3;
+    for(let i=0;i<n;i++){
+      let j=(i+1)%n;
+      let dx=pts[j].x-pts[i].x,dy=pts[j].y-pts[i].y;
+      let len=Math.hypot(dx,dy);if(len<1e-10)continue;
+      let nx=-dy/len,ny=dx/len;
+      // 4 verts per side
+      positions.push(pts[i].x,pts[i].y,0, pts[j].x,pts[j].y,0, pts[j].x,pts[j].y,depth, pts[i].x,pts[i].y,depth);
+      for(let k=0;k<4;k++)normals.push(nx,ny,0);
+      let b=sideBase+i*4;
+      indices.push(b,b+1,b+2,b,b+2,b+3);
+    }
+
+    let geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+    geo.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+    geo.setIndex(indices);
+    geo.computeBoundingSphere();
+
+    let mat;
+    if(viewMode==='wire')mat=new THREE.MeshBasicMaterial({color:0x00d4ff,wireframe:true});
+    else if(viewMode==='normal')mat=new THREE.MeshNormalMaterial({side:THREE.DoubleSide,flatShading:true});
+    else mat=new THREE.MeshStandardMaterial({color:0x00d4ff,metalness:0.3,roughness:0.4,side:THREE.DoubleSide});
+
+    let mesh=new THREE.Mesh(geo,mat);
+    mesh.castShadow=true;mesh.receiveShadow=true;
+    // Center
+    geo.computeBoundingBox();
+    let cen=new THREE.Vector3();geo.boundingBox.getCenter(cen);
+    mesh.position.sub(cen);
+    meshGroup.add(mesh);
+
+    totalV+=positions.length/3;
+    totalF+=indices.length/3;
+  }
+
+  document.getElementById('v-count').textContent=totalV;
+  document.getElementById('f-count').textContent=totalF;
+}
+
+// ===== EXPORT =====
+function exportOBJ(){
+  if(!meshGroup.children.length)return;
+  let obj='# 2D to 3D Export\n',off=1;
+  for(let mesh of meshGroup.children){
+    let g=mesh.geometry,p=g.attributes.position.array;
+    let mx=mesh.matrixWorld;
+    for(let i=0;i<p.length;i+=3){
+      let v=new THREE.Vector3(p[i],p[i+1],p[i+2]);v.applyMatrix4(mx);
+      obj+=`v ${v.x.toFixed(6)} ${v.y.toFixed(6)} ${v.z.toFixed(6)}\n`;
+    }
+    let idx=g.index?g.index.array:null;
+    if(idx)for(let i=0;i<idx.length;i+=3)obj+=`f ${idx[i]+off} ${idx[i+1]+off} ${idx[i+2]+off}\n`;
+    off+=p.length/3;
+  }
+  let blob=new Blob([obj],{type:'text/plain'});
+  let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='model.obj';a.click();
+}
+
+// ===== UI HELPERS =====
+function show2D(cvs){
+  const p=document.getElementById('panel2d');
+  p.innerHTML='';p.appendChild(cvs);
+  cvs.style.display='block';
+}
+function showStatus(txt){
+  const s=document.getElementById('status');
+  s.textContent=txt;if(txt)s.classList.add('show');else s.classList.remove('show');
+}
+function setMode(m){
+  viewMode=m;
+  document.querySelectorAll('.mode button').forEach(b=>b.classList.remove('active'));
+  document.getElementById('m-'+m).classList.add('active');
+  if(currentPolygons.length)build3D();
+}
+function resetCam(){camera.position.set(6,6,8);camera.lookAt(0,0,0);controls.reset()}
+function toggleRotate(){autoRotate=!autoRotate}
+function toggleMath(){document.getElementById('mathDetail').classList.toggle('show')}
+
+// ===== EVENTS =====
+const uploadZone=document.getElementById('uploadZone');
+const fileInput=document.getElementById('fileInput');
+uploadZone.addEventListener('click',()=>fileInput.click());
+uploadZone.addEventListener('dragover',e=>{e.preventDefault();uploadZone.style.borderColor='#00d4ff'});
+uploadZone.addEventListener('dragleave',()=>uploadZone.style.borderColor='#444');
+uploadZone.addEventListener('drop',e=>{
+  e.preventDefault();uploadZone.style.borderColor='#444';
+  handleFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change',e=>handleFile(e.target.files[0]));
+
+document.getElementById('depth').addEventListener('input',e=>document.getElementById('depthVal').textContent=parseFloat(e.target.value).toFixed(1));
+document.getElementById('scale').addEventListener('input',e=>document.getElementById('scaleVal').textContent=e.target.value+'%');
+
+function handleFile(file){
+  if(!file)return;
+  showStatus('Loading file...');
+  let name=file.name.toLowerCase();
+  if(name.endsWith('.pdf')){
+    let r=new FileReader();
+    r.onload=e=>parsePDF(e.target.result);
+    r.readAsArrayBuffer(file);
+  }else if(name.endsWith('.svg')){
+    // Simple SVG path parse
+    let r=new FileReader();
+    r.onload=e=>{
+      let txt=e.target.result;
+      let m=txt.match(/d=["']([^"']+)["']/);
+      if(m)parseSVGPath(m[1]);
+      else alert('No path data found in SVG');
+    };
+    r.readAsText(file);
+  }else if(/\.(png|jpg|jpeg)$/.test(name)){
+    let r=new FileReader();
+    r.onload=e=>{
+      let img=new Image();
+      img.onload=()=>parseImage(img);
+      img.src=e.target.result;
+    };
+    r.readAsDataURL(file);
+  }else{
+    alert('Unsupported file. Use PDF, SVG, PNG, or JPG.');
+  }
+}
+
+// Simple SVG path parser (supports M,L,H,V,C,Z)
+function parseSVGPath(d){
+  let cmds=d.match(/[MmLlHhVvCcZz][^MmLlHhVvCcZz]*/g)||[];
+  let pts=[],cur=Vec2(0,0),start=Vec2(0,0);
+  for(let cmd of cmds){
+    let type=cmd[0];
+    let nums=cmd.slice(1).trim().split(/[\s,]+/).filter(x=>x).map(parseFloat);
+    let i=0;
+    while(i<nums.length||'zZ'.includes(type)){
+      if(type==='M'||type==='m'){let x=nums[i++],y=nums[i++];if(type==='m'){x+=cur.x;y+=cur.y}cur=Vec2(x,y);start=Vec2(x,y);pts.push(cur);type='L'}
+      else if(type==='L'||type==='l'){let x=nums[i++],y=nums[i++];if(type==='l'){x+=cur.x;y+=cur.y}cur=Vec2(x,y);pts.push(cur)}
+      else if(type==='H'||type==='h'){let x=nums[i++];if(type==='h')x+=cur.x;cur=Vec2(x,cur.y);pts.push(cur)}
+      else if(type==='V'||type==='v'){let y=nums[i++];if(type==='v')y+=cur.y;cur=Vec2(cur.x,y);pts.push(cur)}
+      else if(type==='C'||type==='c'){
+        let x1=nums[i++],y1=nums[i++],x2=nums[i++],y2=nums[i++],x=nums[i++],y=nums[i++];
+        if(type==='c'){x1+=cur.x;y1+=cur.y;x2+=cur.x;y2+=cur.y;x+=cur.x;y+=cur.y}
+        let sm=sampleBezier(cur,Vec2(x1,y1),Vec2(x2,y2),Vec2(x,y),16);
+        for(let j=1;j<sm.length;j++)pts.push(sm[j]);
+        cur=Vec2(x,y);
+      }
+      else if(type==='Z'||type==='z'){break}
+      if(i>=nums.length)break;
+    }
+  }
+  // Draw preview
+  let cvs=document.createElement('canvas');cvs.width=400;cvs.height=400;
+  let ctx=cvs.getContext('2d');ctx.fillStyle='#141414';ctx.fillRect(0,0,400,400);
+  if(pts.length){
+    let bb=boundingBox(pts);
+    let sc=Math.min(350/(bb.w||1),350/(bb.h||1));
+    let cx=(bb.minX+bb.maxX)/2,cy=(bb.minY+bb.maxY)/2;
+    ctx.save();ctx.translate(200,200);ctx.scale(sc,-sc);ctx.translate(-cx,-cy);
+    ctx.strokeStyle='#00d4ff';ctx.lineWidth=2/sc;ctx.beginPath();ctx.moveTo(pts[0].x,pts[0].y);
+    for(let i=1;i<pts.length;i++)ctx.lineTo(pts[i].x,pts[i].y);ctx.closePath();ctx.stroke();
+    ctx.restore();
+  }
+  show2D(cvs);
+  analyze([pts]);
+}
+
+// Init
+initThree();
+</script>
+</body>
+</html>
